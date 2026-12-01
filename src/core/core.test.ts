@@ -229,3 +229,31 @@ test('AI roleplay prompt builder, JSON/fallback parser, and appendAiMemberReplie
   assert.equal(updated.messages.length, session.messages.length + 1);
   assert.equal(updated.messages[updated.messages.length - 1].authorHandle, 'valen_r');
 });
+
+test('node:sqlite DatabaseSync fallback persists and queries identically without native better-sqlite3', () => {
+  const db = new AcademyDatabase(':memory:', 'node:sqlite');
+  assert.equal(db.backend, 'node:sqlite');
+  assert.ok(db.listScenarios().length >= 12);
+
+  const alex = db.getStaffByUsername('alex_vance')!;
+  const report = db.generatePrivateReport(alex.id)!;
+  assert.equal(report.trainee.id, alex.id);
+
+  const scenario = db.listScenarios()[0];
+  const fallbackStaff: StaffMember = {
+    ...trialMod,
+    id: 'staff_fallback_test',
+    username: 'fallback_tester',
+    displayName: 'Fallback Tester',
+  };
+  const session = createSimulationSession({ scenario, trainee: fallbackStaff });
+  db.upsertStaff(fallbackStaff);
+  db.saveSession(session);
+  const loaded = db.getSessionById(session.id);
+  assert.equal(loaded?.id, session.id);
+
+  const deleted = db.deleteScenario(scenario.id);
+  assert.equal(deleted, true);
+  db.close();
+});
+

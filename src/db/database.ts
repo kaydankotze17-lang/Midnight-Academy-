@@ -1,6 +1,6 @@
-import Database from 'better-sqlite3';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import {
   calculatePromotionReadiness,
@@ -22,6 +22,45 @@ import type {
   TrainingSession,
 } from '../core/types';
 
+export interface SqliteStatementLike {
+  get(...params: unknown[]): unknown;
+  all(...params: unknown[]): unknown[];
+  run(...params: unknown[]): { changes: number | bigint };
+}
+
+export interface SqliteDatabaseLike {
+  exec(sql: string): void;
+  prepare(sql: string): SqliteStatementLike;
+  close(): void;
+}
+
+export type SqliteBackendName = 'better-sqlite3' | 'node:sqlite';
+
+const require = createRequire(import.meta.url);
+
+export function openSqliteDatabase(
+  target: string,
+  preferredBackend?: SqliteBackendName
+): { db: SqliteDatabaseLike; backend: SqliteBackendName } {
+  if (preferredBackend !== 'node:sqlite') {
+    try {
+      const BetterSqlite3 = require('better-sqlite3') as new (file: string) => SqliteDatabaseLike;
+      const instance = new BetterSqlite3(target);
+      return { db: instance, backend: 'better-sqlite3' };
+    } catch (err) {
+      if (preferredBackend === 'better-sqlite3') {
+        throw err;
+      }
+      // Fall back to Node's built-in node:sqlite when native bindings (e.g., Termux/Android) are unavailable.
+    }
+  }
+
+  const sqlite = require('node:sqlite') as {
+    DatabaseSync: new (file: string) => SqliteDatabaseLike;
+  };
+  return { db: new sqlite.DatabaseSync(target), backend: 'node:sqlite' };
+}
+
 export function resolveSqliteDbPath(explicitPath?: string): string {
   const candidate =
     explicitPath ??
@@ -31,19 +70,23 @@ export function resolveSqliteDbPath(explicitPath?: string): string {
 }
 
 export class AcademyDatabase {
-  public readonly db: Database.Database;
+  public readonly db: SqliteDatabaseLike;
+  public readonly backend: SqliteBackendName;
 
-  constructor(dbPath?: string) {
+  constructor(dbPath?: string, preferredBackend?: SqliteBackendName) {
     const targetPath = resolveSqliteDbPath(dbPath);
     if (targetPath !== ':memory:') {
       const resolved = path.resolve(targetPath);
       fs.mkdirSync(path.dirname(resolved), { recursive: true });
-      this.db = new Database(resolved);
+      const opened = openSqliteDatabase(resolved, preferredBackend);
+      this.db = opened.db;
+      this.backend = opened.backend;
     } else {
-      this.db = new Database(':memory:');
+      const opened = openSqliteDatabase(':memory:', preferredBackend);
+      this.db = opened.db;
+      this.backend = opened.backend;
     }
-    this.db.pragma('journal_mode = WAL');
-    this.db.pragma('foreign_keys = ON');
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
     this.initSchema();
     this.seedDefaults();
   }
@@ -822,7 +865,7 @@ export class AcademyDatabase {
 
   deleteScenario(id: string): boolean {
     const result = this.db.prepare('DELETE FROM scenarios WHERE id = ?').run(id);
-    return result.changes > 0;
+    return Number(result.changes) > 0;
   }
 
   // --- Training Sessions ---
