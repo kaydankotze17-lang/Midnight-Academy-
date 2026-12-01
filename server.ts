@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { createServer as createViteServer } from 'vite';
+import type { AiMemberReplyInput } from './src/core/aiRoleplay';
 import {
+  appendAiMemberReplies,
   applyInstructorIntervention,
   completeTrainingSession,
   createSimulationSession,
@@ -597,9 +599,10 @@ async function startServer() {
       res.status(404).json({ error: 'Scenario not found.' });
       return;
     }
-    const { input, channel } = req.body as {
+    const { input, channel, skipStaticReactions } = req.body as {
       input?: string;
       channel?: '#scenario-room' | '#staff-responses' | '#staff-discussion';
+      skipStaticReactions?: boolean;
     };
     if (!input || !input.trim()) {
       res.status(400).json({ error: 'Response text is required.' });
@@ -614,12 +617,40 @@ async function startServer() {
         input,
         channel,
         cooldownSeconds: scenario.commandCooldownSeconds ?? settings.defaultCommandCooldownSeconds,
+        skipStaticReactions: Boolean(skipStaticReactions),
       });
       db.saveSession(result.session);
       res.json(result);
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
     }
+  });
+
+  app.post('/api/sessions/:id/member-replies', authenticate, (req: AuthedRequest, res) => {
+    const actor = req.actor!;
+    const session = db.getSessionById(req.params.id);
+    if (!session) {
+      res.status(404).json({ error: 'Session not found.' });
+      return;
+    }
+    const isTeamMember = session.teamParticipants?.some((p) => p.staffId === actor.id);
+    if (session.traineeId !== actor.id && !isTeamMember && !canInterveneInSession(actor)) {
+      res.status(403).json({ error: 'Not authorized to update this session.' });
+      return;
+    }
+    const scenario = db.getScenarioById(session.scenarioId);
+    if (!scenario) {
+      res.status(404).json({ error: 'Scenario not found.' });
+      return;
+    }
+    const { replies } = req.body as { replies?: AiMemberReplyInput[] };
+    if (!Array.isArray(replies) || replies.length === 0) {
+      res.status(400).json({ error: 'Replies array is required.' });
+      return;
+    }
+    const updated = appendAiMemberReplies(session, scenario, replies);
+    db.saveSession(updated);
+    res.json({ session: updated });
   });
 
   app.post('/api/sessions/:id/complete', authenticate, (req: AuthedRequest, res) => {

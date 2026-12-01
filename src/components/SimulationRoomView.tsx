@@ -9,11 +9,17 @@ import {
   RotateCcw,
   Send,
   ShieldAlert,
+  Sparkles,
   Square,
   Terminal,
   Users,
 } from 'lucide-react';
+import type { AiMemberReplyInput } from '../core/aiRoleplay';
 import type { Scenario, StaffMember, TrainingSession } from '../core/types';
+import {
+  generatePuterMemberReplies,
+  isPuterBrowserAvailable,
+} from '../services/puterAi';
 
 interface Props {
   activeUser: StaffMember;
@@ -26,8 +32,10 @@ interface Props {
   onSubmitInput: (
     sessionId: string,
     input: string,
-    channel: '#scenario-room' | '#staff-responses' | '#staff-discussion'
-  ) => Promise<void>;
+    channel: '#scenario-room' | '#staff-responses' | '#staff-discussion',
+    skipStaticReactions?: boolean
+  ) => Promise<{ session: TrainingSession; systemNotices: string[]; cooldownRejected?: boolean }>;
+  onAppendMemberReplies: (sessionId: string, replies: AiMemberReplyInput[]) => Promise<TrainingSession>;
   onCompleteSession: (sessionId: string) => Promise<void>;
   onIntervene: (
     sessionId: string,
@@ -46,12 +54,16 @@ export const SimulationRoomView: React.FC<Props> = ({
   onStartQuickSession,
   onInspectEvidence,
   onSubmitInput,
+  onAppendMemberReplies,
   onCompleteSession,
   onIntervene,
 }) => {
   const [channelTab, setChannelTab] = useState<'#scenario-room' | '#staff-responses' | '#staff-discussion'>('#scenario-room');
   const [inputValue, setInputValue] = useState('');
   const [busy, setBusy] = useState(false);
+  const [aiTyping, setAiTyping] = useState(false);
+  const [aiEnabled, setAiEnabled] = useState(true);
+  const [aiStatusNote, setAiStatusNote] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [interventionNote, setInterventionNote] = useState('');
   const [overrideScoreInput, setOverrideScoreInput] = useState('85');
@@ -62,18 +74,38 @@ export const SimulationRoomView: React.FC<Props> = ({
     : undefined;
 
   const isInstructor = activeUser.isInstructor || activeUser.isOwner;
+  const puterReady = isPuterBrowserAvailable();
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedSession || !inputValue.trim()) return;
+    const text = inputValue;
+    const useAi = aiEnabled && puterReady && channelTab !== '#staff-discussion';
     setBusy(true);
     setErrorMsg(null);
+    setAiStatusNote(null);
     try {
-      await onSubmitInput(selectedSession.id, inputValue, channelTab);
+      const res = await onSubmitInput(selectedSession.id, text, channelTab, useAi);
       setInputValue('');
+
+      if (useAi && !res.cooldownRejected && currentScenario) {
+        setAiTyping(true);
+        const aiResult = await generatePuterMemberReplies({
+          scenario: currentScenario,
+          session: res.session,
+          traineeInput: text,
+          latestOutcome: res.systemNotices.join(' '),
+        });
+        if (aiResult.replies.length > 0) {
+          await onAppendMemberReplies(res.session.id, aiResult.replies);
+        } else if (aiResult.error) {
+          setAiStatusNote(`Puter AI note: ${aiResult.error}`);
+        }
+      }
     } catch (err) {
       setErrorMsg((err as Error).message);
     } finally {
+      setAiTyping(false);
       setBusy(false);
     }
   };
@@ -244,21 +276,37 @@ export const SimulationRoomView: React.FC<Props> = ({
                   {currentScenario.difficulty} · {currentScenario.category} · Trainee: {selectedSession.traineeUsername} ({selectedSession.traineeRank}) · Status: {selectedSession.status.toUpperCase()}
                 </p>
               </div>
-              <div className="flex items-center gap-1 p-1 bg-[#05070B] border border-[#1E293B] rounded-md">
-                {(['#scenario-room', '#staff-responses', '#staff-discussion'] as const).map((ch) => (
-                  <button
-                    key={ch}
-                    type="button"
-                    onClick={() => setChannelTab(ch)}
-                    className={`px-2.5 py-1 text-xs font-mono rounded transition-colors whitespace-nowrap shrink-0 ${
-                      channelTab === ch
-                        ? 'bg-[#161F30] text-blue-300'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    {ch}
-                  </button>
-                ))}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAiEnabled((v) => !v)}
+                  disabled={!puterReady}
+                  title="Toggle realistic AI member responses powered by Puter.js"
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border transition-colors whitespace-nowrap shrink-0 ${
+                    aiEnabled && puterReady
+                      ? 'border-blue-700 bg-blue-950/50 text-blue-300'
+                      : 'border-[#1E293B] bg-[#05070B] text-slate-400'
+                  } disabled:opacity-40`}
+                >
+                  <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                  {aiEnabled && puterReady ? 'AI Members: On (Puter.js)' : 'AI Members: Off'}
+                </button>
+                <div className="flex items-center gap-1 p-1 bg-[#05070B] border border-[#1E293B] rounded-md">
+                  {(['#scenario-room', '#staff-responses', '#staff-discussion'] as const).map((ch) => (
+                    <button
+                      key={ch}
+                      type="button"
+                      onClick={() => setChannelTab(ch)}
+                      className={`px-2.5 py-1 text-xs font-mono rounded transition-colors whitespace-nowrap shrink-0 ${
+                        channelTab === ch
+                          ? 'bg-[#161F30] text-blue-300'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {ch}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
@@ -338,6 +386,15 @@ export const SimulationRoomView: React.FC<Props> = ({
 
             {/* Free-Text & Sapphire Command Input */}
             <div className="p-4 border-t border-[#1E293B] bg-[#0F1623] space-y-3">
+              {aiTyping && (
+                <p className="text-xs text-blue-300 flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 animate-pulse" aria-hidden="true" />
+                  Members are typing a response via Puter.js...
+                </p>
+              )}
+              {aiStatusNote && (
+                <p className="text-xs text-amber-300">{aiStatusNote}</p>
+              )}
               <form onSubmit={handleSend} className="flex flex-col sm:flex-row gap-2">
                 <label htmlFor="sim-response-input" className="sr-only">
                   Moderator response or Sapphire command

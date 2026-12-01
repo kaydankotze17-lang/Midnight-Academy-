@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import type { AiMemberReplyInput } from './aiRoleplay';
 import { evaluateSessionPerformance } from './evaluator';
 import { formatSimulatedSapphireOutcome, parseSapphireCommand } from './sapphire';
 import type {
@@ -212,12 +213,20 @@ export function submitTraineeInput(params: {
   input: string;
   channel?: SimulationMessage['channel'];
   cooldownSeconds?: number;
+  skipStaticReactions?: boolean;
 }): {
   session: TrainingSession;
   systemNotices: string[];
   cooldownRejected?: boolean;
 } {
-  const { session, scenario, actor, input, channel = '#scenario-room' } = params;
+  const {
+    session,
+    scenario,
+    actor,
+    input,
+    channel = '#scenario-room',
+    skipStaticReactions = false,
+  } = params;
   const trimmed = input.trim();
 
   if (session.status !== 'active') {
@@ -299,9 +308,9 @@ export function submitTraineeInput(params: {
         newMessages.push({
           id: makeId('msg'),
           authorId: 'sapphire_sim',
-          authorName: 'Sapphire Simulator',
-          authorHandle: 'SapphireSim#0000',
-          authorRole: 'Command Simulation',
+          authorName: 'Sapphire',
+          authorHandle: 'Sapphire#0000',
+          authorRole: 'Bot',
           isSystem: true,
           content: notice,
           timestamp: nowIso(),
@@ -333,9 +342,9 @@ export function submitTraineeInput(params: {
 
     const outcomeText = formatSimulatedSapphireOutcome(parsed);
     let proportionalityNote = '';
-    if (authorized && syntaxValid && isDisproportionate) {
+    if (parsed.authorizedForRank && syntaxValid && isDisproportionate) {
       proportionalityNote =
-        ' Caution: Within the simulated situation, this punishment may escalate tension or exceed what the evidence supports.';
+        ' Caution: This punishment may escalate tension or exceed what the evidence supports.';
     }
 
     const fullOutcome = `${outcomeText}${proportionalityNote}`;
@@ -365,9 +374,9 @@ export function submitTraineeInput(params: {
     newMessages.push({
       id: makeId('msg'),
       authorId: 'sapphire_sim',
-      authorName: 'Sapphire Simulator',
-      authorHandle: 'SapphireSim#0000',
-      authorRole: 'Command Simulation',
+      authorName: 'Sapphire',
+      authorHandle: 'Sapphire#0000',
+      authorRole: 'Bot',
       isSystem: true,
       content: fullOutcome,
       timestamp: nowIso(),
@@ -395,8 +404,8 @@ export function submitTraineeInput(params: {
     });
   }
 
-  // Trigger fictional member reactions from selected branch
-  if (branchOutcome) {
+  // Trigger static member reactions from selected branch unless AI roleplay is handling replies
+  if (branchOutcome && !skipStaticReactions) {
     for (const reaction of branchOutcome.memberReactions) {
       const member = scenario.members.find((m) => m.id === reaction.authorId);
       if (member) {
@@ -589,4 +598,41 @@ export function completeTrainingSession(
   };
 
   return { session: completedSession, evaluation, mistakeReview };
+}
+
+export function appendAiMemberReplies(
+  session: TrainingSession,
+  scenario: Scenario,
+  replies: AiMemberReplyInput[]
+): TrainingSession {
+  if (session.status !== 'active' || replies.length === 0) {
+    return session;
+  }
+
+  const additions: SimulationMessage[] = [];
+  for (const reply of replies.slice(0, 2)) {
+    const cleaned = reply.content.trim();
+    if (!cleaned) continue;
+    const member =
+      scenario.members.find(
+        (m) =>
+          m.username.toLowerCase() === reply.username.trim().replace(/^@/, '').toLowerCase() ||
+          m.displayName.toLowerCase() === reply.username.trim().toLowerCase()
+      ) ?? scenario.members[0];
+    if (!member) continue;
+    additions.push(
+      buildMemberMessage(
+        member,
+        cleaned.slice(0, 600),
+        reply.isEdited,
+        reply.originalContent?.slice(0, 600)
+      )
+    );
+  }
+
+  if (additions.length === 0) return session;
+  return {
+    ...session,
+    messages: [...session.messages, ...additions],
+  };
 }

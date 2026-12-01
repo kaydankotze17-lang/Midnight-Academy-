@@ -16,6 +16,7 @@ import {
   type TextChannel,
 } from 'discord.js';
 import {
+  appendAiMemberReplies,
   applyInstructorIntervention,
   completeTrainingSession,
   createSimulationSession,
@@ -52,6 +53,7 @@ import {
   buildStaffListEmbed,
 } from './embeds';
 import { provisionAcademyServer, syncMemberDiscordRankRole } from './provisioner';
+import { generateDiscordPuterMemberReplies, isPuterBotConfigured } from './puterBotAi';
 
 function findAcademyTextChannel(guild: Guild | null, channelName: string): TextChannel | null {
   if (!guild) return null;
@@ -1404,6 +1406,8 @@ export async function handleScenarioRoomMessage(
 
   const settings = db.getSettings();
   const prevMsgCount = targetSession.messages.length;
+  const usePuterAi = isPuterBotConfigured() && mappedChannel !== '#staff-discussion';
+
   const result = submitTraineeInput({
     session: targetSession,
     scenario,
@@ -1411,11 +1415,27 @@ export async function handleScenarioRoomMessage(
     input: message.content,
     channel: mappedChannel,
     cooldownSeconds: settings.defaultCommandCooldownSeconds,
+    skipStaticReactions: usePuterAi,
   });
 
-  db.saveSession(result.session);
+  let updatedSession = result.session;
 
-  const added = result.session.messages.slice(prevMsgCount);
+  if (usePuterAi && !result.cooldownRejected) {
+    await message.channel.sendTyping().catch(() => {});
+    const aiReplies = await generateDiscordPuterMemberReplies({
+      scenario,
+      session: updatedSession,
+      traineeInput: message.content,
+      latestOutcome: result.systemNotices.join(' '),
+    });
+    if (aiReplies.length > 0) {
+      updatedSession = appendAiMemberReplies(updatedSession, scenario, aiReplies);
+    }
+  }
+
+  db.saveSession(updatedSession);
+
+  const added = updatedSession.messages.slice(prevMsgCount);
   for (const simMsg of added) {
     if (simMsg.isTrainee) continue;
     await message.channel.send({

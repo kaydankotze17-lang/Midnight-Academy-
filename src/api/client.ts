@@ -1,3 +1,4 @@
+import type { AiMemberReplyInput } from '../core/aiRoleplay';
 import type {
   AcademySettings,
   AttendanceRecord,
@@ -139,11 +140,22 @@ class AcademyApiClient {
   submitResponse(
     sessionId: string,
     input: string,
-    channel: '#scenario-room' | '#staff-responses' | '#staff-discussion' = '#scenario-room'
+    channel: '#scenario-room' | '#staff-responses' | '#staff-discussion' = '#scenario-room',
+    skipStaticReactions = false
   ): Promise<{ session: TrainingSession; systemNotices: string[]; cooldownRejected?: boolean }> {
     return this.request(`/api/sessions/${sessionId}/respond`, {
       method: 'POST',
-      body: JSON.stringify({ input, channel }),
+      body: JSON.stringify({ input, channel, skipStaticReactions }),
+    });
+  }
+
+  appendMemberReplies(
+    sessionId: string,
+    replies: AiMemberReplyInput[]
+  ): Promise<{ session: TrainingSession }> {
+    return this.request(`/api/sessions/${sessionId}/member-replies`, {
+      method: 'POST',
+      body: JSON.stringify({ replies }),
     });
   }
 

@@ -16,6 +16,7 @@ import { ReportsProgressView } from './components/ReportsProgressView';
 import { ScenariosView } from './components/ScenariosView';
 import { ScheduleLeaderboardView } from './components/ScheduleLeaderboardView';
 import { SimulationRoomView } from './components/SimulationRoomView';
+import type { AiMemberReplyInput } from './core/aiRoleplay';
 import type {
   AcademySettings,
   AttendanceRecord,
@@ -418,10 +419,17 @@ export default function App() {
                 setSelectedSession(updated);
                 await refreshData(activeUser);
               }}
-              onSubmitInput={async (sessionId, input, channel) => {
-                const res = await api.submitResponse(sessionId, input, channel);
+              onSubmitInput={async (sessionId, input, channel, skipStaticReactions = false) => {
+                const res = await api.submitResponse(sessionId, input, channel, skipStaticReactions);
                 setSelectedSession(res.session);
                 await refreshData(activeUser);
+                return res;
+              }}
+              onAppendMemberReplies={async (sessionId, replies: AiMemberReplyInput[]) => {
+                const res = await api.appendMemberReplies(sessionId, replies);
+                setSelectedSession(res.session);
+                await refreshData(activeUser);
+                return res.session;
               }}
               onCompleteSession={async (sessionId) => {
                 const res = await api.completeSession(sessionId);

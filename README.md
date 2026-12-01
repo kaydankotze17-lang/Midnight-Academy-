@@ -150,6 +150,7 @@ DISCORD_CLIENT_ID=your_client_id
 ACADEMY_GUILD_ID=your_academy_server_id
 ACADEMY_DB_PATH=./data/midnight_academy.db
 ACADEMY_ADMIN_PASSCODE=your_optional_dashboard_passcode
+PUTER_AUTH_TOKEN=your_optional_puter_token_for_discord_bot
 ```
 
 ### 3. Deploy Commands & Run

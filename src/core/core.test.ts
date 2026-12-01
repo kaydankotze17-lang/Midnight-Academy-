@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildMemberRoleplayMessages,
+  extractPuterResponseText,
+  parseMemberRoleplayResponse,
+} from './aiRoleplay';
+import {
+  appendAiMemberReplies,
   applyInstructorIntervention,
   completeTrainingSession,
   createSimulationSession,
@@ -193,4 +199,33 @@ test('SQLite database persists sessions, reports, scenarios, and audit logs', ()
   const logs = db.listAuditLogs(10);
   assert.ok(logs.some((l) => l.details === 'Unit test audit check'));
   db.close();
+});
+
+test('AI roleplay prompt builder, JSON/fallback parser, and appendAiMemberReplies work cleanly', () => {
+  const scenario = SEED_SCENARIOS.find((s) => s.id === 'scen_false_report_04')!;
+  const session = createSimulationSession({ scenario, trainee: trialMod });
+
+  const promptMsgs = buildMemberRoleplayMessages({
+    scenario,
+    session,
+    traineeInput: 'Valen, can you send the uncropped screenshot with timestamps?',
+  });
+  assert.equal(promptMsgs.length, 2);
+  assert.equal(promptMsgs[0].role, 'system');
+  assert.ok(promptMsgs[0].content.includes('@valen_r'));
+  assert.ok(promptMsgs[1].content.includes('uncropped screenshot'));
+
+  const normalized = extractPuterResponseText({
+    message: {
+      content: '```json\n[{"username":"@valen_r","content":"Uh, I cropped it to hide my DMs, just trust me!"}]\n```',
+    },
+  });
+  const parsed = parseMemberRoleplayResponse(normalized, scenario.members);
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].username, 'valen_r');
+  assert.ok(parsed[0].content.includes('cropped it'));
+
+  const updated = appendAiMemberReplies(session, scenario, parsed);
+  assert.equal(updated.messages.length, session.messages.length + 1);
+  assert.equal(updated.messages[updated.messages.length - 1].authorHandle, 'valen_r');
 });
