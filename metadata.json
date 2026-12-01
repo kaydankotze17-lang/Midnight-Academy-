@@ -1,0 +1,6 @@
+{
+  "name": "Midnight Academy",
+  "description": "Standalone Discord moderation training bot, branching simulation engine, Sapphire command simulator, and instructor dashboard for Midnight staff.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
